@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect, useRef } from 'react';
-import { audioService } from '../services/audioService';
+import { audioService } from '../../services/audioService';
 
 interface TimerProps {
   initialSeconds: number;

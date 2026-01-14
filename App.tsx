@@ -1,9 +1,8 @@
-
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { ParticipantData, Stage, Condition, STAGES } from './types';
 import { TIMES, GROUND_TRUTH } from './constants';
-import Timer from './components/Timer';
-import StimulusGrid from './components/StimulusGrid';
+import Timer from './src/components/Timer';
+import StimulusGrid from './src/components/StimulusGrid';
 import { audioService } from './services/audioService';
 
 const App: React.FC = () => {
@@ -29,27 +28,33 @@ const App: React.FC = () => {
     return 3;
   }, [stage]);
 
-  const scoreData = useMemo(() => {
-    if (stage !== 'FINISHED') return { score: 0, total: 0 };
+  const calculateMatches = useCallback((text: string, list: string[]) => {
+    const normalizedText = text.toLowerCase().replace(/[.,!?;:]/g, ' ');
+    const wordsInInput = normalizedText.split(/\s+/);
+    
+    return list.filter(item => {
+      const itemLower = item.toLowerCase();
+      return wordsInInput.some(w => w.includes(itemLower) || itemLower.includes(w)) || normalizedText.includes(itemLower);
+    }).length;
+  }, []);
 
-    const calculateMatches = (text: string, list: string[]) => {
-      const normalizedText = text.toLowerCase().replace(/[.,!?;:]/g, ' ');
-      const wordsInInput = normalizedText.split(/\s+/);
-      
-      return list.filter(item => {
-        const itemLower = item.toLowerCase();
-        return wordsInInput.some(w => w.includes(itemLower) || itemLower.includes(w)) || normalizedText.includes(itemLower);
-      }).length;
-    };
+  const scoreData = useMemo(() => {
+    if (phaseOrder.length < 2) return { score: 0, total: 0, score1: 0, total1: 0, score2: 0, total2: 0 };
 
     const matches1 = calculateMatches(recall1, GROUND_TRUTH[phaseOrder[0]]);
     const matches2 = calculateMatches(recall2, GROUND_TRUTH[phaseOrder[1]]);
+    const total1 = GROUND_TRUTH[phaseOrder[0]].length;
+    const total2 = GROUND_TRUTH[phaseOrder[1]].length;
 
     return {
       score: matches1 + matches2,
-      total: GROUND_TRUTH.objects.length + GROUND_TRUTH.words.length
+      total: total1 + total2,
+      score1: matches1,
+      total1: total1,
+      score2: matches2,
+      total2: total2,
     };
-  }, [stage, recall1, recall2, phaseOrder]);
+  }, [recall1, recall2, phaseOrder, calculateMatches]);
 
   const startExperiment = () => {
     if (!participant.name || !participant.gender || !participant.age) {
@@ -76,46 +81,30 @@ const App: React.FC = () => {
     
     setStage('FINISHED');
 
-    // Calculate individual phase scores
-    const calculateMatches = (text: string, list: string[]) => {
-      const normalizedText = text.toLowerCase().replace(/[.,!?;:]/g, ' ');
-      const wordsInInput = normalizedText.split(/\s+/);
-      
-      return list.filter(item => {
-        const itemLower = item.toLowerCase();
-        return wordsInInput.some(w => w.includes(itemLower) || itemLower.includes(w)) || normalizedText.includes(itemLower);
-      }).length;
-    };
+    const { score, total, score1, total1, score2, total2 } = scoreData;
 
-    const score1 = calculateMatches(recall1, GROUND_TRUTH[phaseOrder[0]]);
-    const score2 = calculateMatches(recall2, GROUND_TRUTH[phaseOrder[1]]);
-    const total1 = GROUND_TRUTH[phaseOrder[0]].length;
-    const total2 = GROUND_TRUTH[phaseOrder[1]].length;
-
-    // Send data to server to save in project folder (automatic, no download pop-up)
     const serverData = {
-      datum: new Date().toLocaleString('nl-NL'),
-      naam: participant.name,
-      leeftijd: participant.age,
-      geslacht: participant.gender,
-      conditie: condition,
-      volgorde: phaseOrder.join(' -> '),
-      fase1Type: phaseOrder[0].toUpperCase(),
-      fase1Score: score1,
-      fase1Totaal: total1,
-      fase1Percentage: ((score1 / total1) * 100).toFixed(1) + '%',
-      fase2Type: phaseOrder[1].toUpperCase(),
-      fase2Score: score2,
-      fase2Totaal: total2,
-      fase2Percentage: ((score2 / total2) * 100).toFixed(1) + '%',
-      totaalScore: scoreData.score,
-      totaalItems: scoreData.total,
-      totaalPercentage: ((scoreData.score / scoreData.total) * 100).toFixed(1) + '%',
-      antwoordenFase1: recall1 || '[Geen invoer]',
-      antwoordenFase2: recall2 || '[Geen invoer]'
+        datum: new Date().toLocaleString('nl-NL'),
+        naam: participant.name,
+        leeftijd: participant.age,
+        geslacht: participant.gender,
+        conditie: condition,
+        volgorde: phaseOrder.join(' -> '),
+        fase1Type: phaseOrder[0].toUpperCase(),
+        fase1Score: score1,
+        fase1Totaal: total1,
+        fase1Percentage: total1 > 0 ? ((score1 / total1) * 100).toFixed(1) + '%' : '0.0%',
+        fase2Type: phaseOrder[1].toUpperCase(),
+        fase2Score: score2,
+        fase2Totaal: total2,
+        fase2Percentage: total2 > 0 ? ((score2 / total2) * 100).toFixed(1) + '%' : '0.0%',
+        totaalScore: score,
+        totaalItems: total,
+        totaalPercentage: total > 0 ? ((score / total) * 100).toFixed(1) + '%' : '0.0%',
+        antwoordenFase1: recall1 || '[Geen invoer]',
+        antwoordenFase2: recall2 || '[Geen invoer]'
     };
 
-    // Send to server (non-blocking)
     fetch('http://localhost:3001/api/save-result', {
       method: 'POST',
       headers: {
@@ -124,15 +113,12 @@ const App: React.FC = () => {
       body: JSON.stringify(serverData)
     }).catch(err => {
       console.error('Fout bij opslaan op server:', err);
-      // Silently fail - user still gets their download
     });
   }, [condition, participant, recall1, recall2, phaseOrder, scoreData]);
-
   return (
     <div className="min-h-screen flex flex-col items-center justify-center p-4 sm:p-8 bg-slate-50 font-sans selection:bg-indigo-100">
       <div className="w-full max-w-3xl bg-white rounded-[2.5rem] shadow-[0_40px_80px_-20px_rgba(0,0,0,0.1)] p-8 md:p-14 border border-slate-100 relative overflow-hidden">
         
-        {/* Progress System */}
         <div className="flex justify-between items-center mb-16 max-w-md mx-auto relative">
           <div className="absolute top-5 left-0 w-full h-1 bg-slate-100 -z-0 rounded-full" />
           <div 
@@ -156,7 +142,6 @@ const App: React.FC = () => {
           ))}
         </div>
 
-        {/* SETUP */}
         {stage === 'SETUP' && (
           <div className="space-y-10 animate-in fade-in slide-in-from-bottom-6 duration-700 max-w-md mx-auto">
             <div className="text-center space-y-3">
@@ -213,7 +198,6 @@ const App: React.FC = () => {
           </div>
         )}
 
-        {/* PHASE 1: DISPLAY */}
         {stage === 'PHASE1_DISPLAY' && (
           <div className="flex flex-col items-center gap-10 animate-in fade-in duration-1000">
             <Timer 
@@ -226,7 +210,6 @@ const App: React.FC = () => {
           </div>
         )}
 
-        {/* PHASE 1: BLANK */}
         {stage === 'PHASE1_BLANK' && (
           <div className="flex flex-col items-center justify-center py-24 animate-in fade-in duration-500">
             <Timer 
@@ -239,7 +222,6 @@ const App: React.FC = () => {
           </div>
         )}
 
-        {/* PHASE 1: RECALL */}
         {stage === 'PHASE1_RECALL' && (
           <div className="space-y-8 animate-in slide-in-from-bottom-12 duration-700">
             <Timer 
@@ -262,7 +244,6 @@ const App: React.FC = () => {
           </div>
         )}
 
-        {/* PHASE 2: DISPLAY */}
         {stage === 'PHASE2_DISPLAY' && (
           <div className="flex flex-col items-center gap-10 animate-in fade-in duration-1000">
             <Timer 
@@ -276,7 +257,6 @@ const App: React.FC = () => {
           </div>
         )}
 
-        {/* PHASE 2: BLANK */}
         {stage === 'PHASE2_BLANK' && (
           <div className="flex flex-col items-center justify-center py-24 animate-in fade-in duration-500">
             <Timer 
@@ -289,7 +269,6 @@ const App: React.FC = () => {
           </div>
         )}
 
-        {/* PHASE 2: RECALL */}
         {stage === 'PHASE2_RECALL' && (
           <div className="space-y-8 animate-in slide-in-from-bottom-12 duration-700">
             <Timer 
@@ -312,7 +291,6 @@ const App: React.FC = () => {
           </div>
         )}
 
-        {/* FINISHED */}
         {stage === 'FINISHED' && (
           <div className="text-center space-y-12 animate-in fade-in duration-1000">
             <div className="space-y-4">
