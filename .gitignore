@@ -1,0 +1,7 @@
+node_modules/
+dist/
+resultaten.csv
+resultaten.xlsx
+*.log
+.env
+.env.local
